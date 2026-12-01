@@ -38,7 +38,8 @@ public class InvoiceController {
 
     @GetMapping("/{id}")
     public Invoice get(@RequestAttribute(TENANT_ATTR) String tenantId, @PathVariable long id) {
-        return invoices.findById(id)
+        // 404 (not 403) for other tenants' ids, so callers cannot enumerate which ids exist.
+        return invoices.findByIdForTenant(tenantId, id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
     }
 

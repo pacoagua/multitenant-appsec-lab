@@ -29,12 +29,12 @@ public class InvoiceRepository {
                 MAPPER, tenantId);
     }
 
-    // VULN-2 (IDOR / broken object-level authorization): looks up an invoice by id only.
-    // Any authenticated tenant can read any other tenant's invoice by guessing ids.
-    public Optional<Invoice> findById(long id) {
+    // Fixed VULN-2: the lookup is scoped to the caller's tenant in SQL, so another tenant's id
+    // is indistinguishable from a non-existent one. There is deliberately no unscoped findById.
+    public Optional<Invoice> findByIdForTenant(String tenantId, long id) {
         return jdbc.query(
-                "SELECT id, tenant_id, customer, amount, status FROM invoices WHERE id = ?",
-                MAPPER, id).stream().findFirst();
+                "SELECT id, tenant_id, customer, amount, status FROM invoices WHERE id = ? AND tenant_id = ?",
+                MAPPER, id, tenantId).stream().findFirst();
     }
 
     // VULN-1 (SQL injection): user input is concatenated straight into the SQL string.
