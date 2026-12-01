@@ -44,6 +44,15 @@
             <version>2.14.1</version>
         </dependency>
 
+        <!-- DEMO ONLY: commons-text 1.9 is affected by Text4Shell (CVE-2022-42889, critical).
+             This PR exists to show dependency-review-action blocking a newly added vulnerable
+             dependency. It must never be merged. -->
+        <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-text</artifactId>
+            <version>1.9</version>
+        </dependency>
+
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
