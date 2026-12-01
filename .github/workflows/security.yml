@@ -1,0 +1,157 @@
+name: Security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 6 * * 1" # weekly full-history secrets scan + fresh SAST rules
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SEMGREP_VERSION: "1.187.0"
+  GITLEAKS_VERSION: "8.30.1"
+
+jobs:
+  build:
+    name: Build & test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - run: mvn -B -ntp verify
+
+  semgrep:
+    name: SAST (Semgrep)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # upload SARIF to code scanning
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # needed for --baseline-commit on PRs
+          persist-credentials: false
+
+      - name: Install Semgrep
+        run: pipx install "semgrep==${SEMGREP_VERSION}"
+
+      - name: Test custom rules
+        run: semgrep --test --metrics=off .semgrep/rules
+
+      - name: Full scan (OWASP Top 10 + custom rules)
+        run: |
+          semgrep scan --metrics=off \
+            --config p/owasp-top-ten \
+            --config .semgrep/rules \
+            --sarif-output=semgrep.sarif
+
+      # On main/schedule the full scan is the gate. On PRs it only annotates; the PR gate
+      # below fails only on findings the PR introduces, so pre-existing debt on main does
+      # not block unrelated work (and fixes can merge while other flaws are still open).
+      - name: Normalize severity and gate (High+ fails)
+        run: |
+          python3 .github/scripts/sarif_gate.py semgrep.sarif \
+            ${{ github.event_name == 'pull_request' && '--report-only' || '' }}
+
+      - name: Gate on new findings (PRs only)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          semgrep scan --metrics=off \
+            --config p/owasp-top-ten \
+            --config .semgrep/rules \
+            --baseline-commit "$BASE_SHA" \
+            --sarif-output=semgrep-new.sarif
+          python3 .github/scripts/sarif_gate.py semgrep-new.sarif
+
+      - name: Upload SARIF to code scanning
+        if: always() && hashFiles('semgrep.sarif') != ''
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep
+
+  gitleaks:
+    name: Secrets (gitleaks)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # full history, not just the tip
+          persist-credentials: false
+
+      - name: Install gitleaks (checksum-verified)
+        working-directory: ${{ runner.temp }}
+        run: |
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          tarball="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfLO "$base/$tarball"
+          curl -sSfLO "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          grep " ${tarball}\$" "gitleaks_${GITLEAKS_VERSION}_checksums.txt" | sha256sum -c -
+          tar -xzf "$tarball" gitleaks
+          echo "$PWD" >> "$GITHUB_PATH"
+
+      # push/schedule/dispatch: every commit in the repository's history.
+      # pull_request: only the commits the PR adds (history is already covered on main).
+      - name: Scan git history
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then
+            echo "Scanning PR commits ${BASE_SHA}..${HEAD_SHA}"
+            set -- "--log-opts=${BASE_SHA}..${HEAD_SHA}"
+          else
+            echo "Scanning full history: $(git rev-list --all --count) commits"
+            set -- "--log-opts=--all"
+          fi
+          gitleaks git . "$@" --redact --no-banner --verbose --exit-code 0 \
+            --report-format sarif --report-path gitleaks.sarif
+
+      - name: Gate (any secret fails)
+        run: python3 .github/scripts/sarif_gate.py gitleaks.sarif --floor 9.0
+
+      - name: Upload SARIF to code scanning
+        if: always() && github.event_name != 'pull_request' && hashFiles('gitleaks.sarif') != ''
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: gitleaks.sarif
+          category: gitleaks
+
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write # post the summary comment
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: on-failure
+          show-patched-versions: true
