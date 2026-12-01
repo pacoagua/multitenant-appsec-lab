@@ -1,0 +1,33 @@
+rules:
+  - id: jdbc-query-missing-tenant-filter
+    languages: [java]
+    severity: ERROR
+    message: >-
+      SQL against tenant-scoped table(s) has no `tenant_id = ...` predicate in its WHERE clause.
+      Without a tenant filter, any authenticated tenant can read or modify another tenant's rows
+      (IDOR / broken object-level authorization, OWASP A01:2021). Add `AND tenant_id = ?` and bind
+      the caller's tenant from the request context, never from client input.
+    metadata:
+      category: security
+      subcategory: [audit]
+      cwe:
+        - "CWE-639: Authorization Bypass Through User-Controlled Key"
+      owasp:
+        - "A01:2021 - Broken Access Control"
+      confidence: MEDIUM
+      likelihood: HIGH
+      impact: HIGH
+      references:
+        - https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/
+    patterns:
+      - pattern-either:
+          - pattern: (org.springframework.jdbc.core.JdbcTemplate $DB).$METHOD("$SQL", ...)
+          - pattern: (org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate $DB).$METHOD("$SQL", ...)
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: ^(query|queryForObject|queryForList|queryForMap|queryForRowSet|queryForStream|update|batchUpdate)$
+      # Flag SELECT/UPDATE/DELETE that touch a tenant-scoped table but whose WHERE clause
+      # never compares tenant_id. Add new tenant-scoped tables to the alternation below.
+      - metavariable-regex:
+          metavariable: $SQL
+          regex: (?is)^\s*(?=.*\b(?:from|update|join)\s+(?:invoices)\b)(?!.*\bwhere\b.*\btenant_id\s*=)(?:select|update|delete)\b

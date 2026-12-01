@@ -1,0 +1,5 @@
+# Rule test fixtures intentionally contain findings
+.semgrep/
+# Build output and tests
+target/
+src/test/
