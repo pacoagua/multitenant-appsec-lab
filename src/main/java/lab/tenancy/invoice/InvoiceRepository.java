@@ -37,11 +37,15 @@ public class InvoiceRepository {
                 MAPPER, id).stream().findFirst();
     }
 
-    // VULN-1 (SQL injection): user input is concatenated straight into the SQL string.
-    // e.g. customer = "' OR '1'='1" returns every tenant's invoices.
+    // Fixed VULN-1: bind parameters instead of string concatenation. LIKE wildcards in the
+    // user's input are escaped so "%" and "_" are matched literally, not as patterns.
     public List<Invoice> searchByCustomer(String tenantId, String customer) {
-        String sql = "SELECT id, tenant_id, customer, amount, status FROM invoices "
-                + "WHERE tenant_id = '" + tenantId + "' AND customer LIKE '%" + customer + "%' ORDER BY id";
-        return jdbc.query(sql, MAPPER);
+        return jdbc.query(
+                "SELECT id, tenant_id, customer, amount, status FROM invoices WHERE tenant_id = ? AND customer LIKE ? ESCAPE '!' ORDER BY id",
+                MAPPER, tenantId, "%" + escapeLike(customer) + "%");
+    }
+
+    static String escapeLike(String value) {
+        return value.replace("!", "!!").replace("%", "!%").replace("_", "!_");
     }
 }
