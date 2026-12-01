@@ -1,0 +1,7 @@
+# Findings listed here are known, triaged, and remediated. Each entry needs a reason.
+#
+# VULN-3: fake share-link HMAC key hardcoded in the initial commit (0b776ab).
+# Remediated by moving the key to SHARE_LINK_SECRET; the old value is treated as compromised
+# and rotated (it is public in history forever, so it must never be accepted again).
+# History was intentionally NOT rewritten: this lab demonstrates the rotate-and-suppress path.
+0b776ab750747845c2304170cd646f2bba9e3859:src/main/java/lab/tenancy/report/ShareLinkSigner.java:generic-api-key:20
