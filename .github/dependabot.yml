@@ -4,6 +4,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Wait a week before proposing brand-new releases (malicious-package window).
+    # Cooldown applies to version updates only; security updates are never delayed.
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     labels: [dependencies, security]
     ignore:
@@ -15,6 +19,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     labels: [dependencies, ci]
     groups:
       actions:
